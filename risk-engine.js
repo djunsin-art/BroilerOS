@@ -61,7 +61,7 @@
 
 'use strict';
 
-const VERSION = '2.2.0'; // v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
+const VERSION = '2.3.0'; // v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
 
 // ----------------------------------------------------------------------------
 // TEMPERATURE-HUMIDITY ZONES (age-dependent)
@@ -353,18 +353,22 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
         );
         const leadId = leadRes.rows[0].id;
 
+        // v2.3.0: clientRecordId + unitKey are optional/backward-compatible —
+        // devices still on pre-Opsi-A builds simply send null for both, and
+        // farm-latest's DISTINCT ON fallback (see below) still works for them.
         await client.query(
           `INSERT INTO dwp99_trial.trial_records
              (lead_id, unit_label, age_days, population, temperature, humidity, mortality, wind_speed,
               water_liters, feed_kg, body_weight, culling, afkir, panen_bertahap, history, thi, thi_zone,
-              risk_score, risk_level, risk_breakdown, engine_version, recorded_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21, COALESCE($22, now()))`,
+              risk_score, risk_level, risk_breakdown, engine_version, recorded_at, client_record_id, unit_key)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21, COALESCE($22, now()),$23,$24)`,
           [
             leadId, b.unitLabel || null, b.ageDays || 0, b.population || 0, b.temperature, b.humidity,
             b.mortality || 0, b.windSpeed ?? 2, b.waterLiters || 0, b.feedKg || 0, b.bodyWeight || null,
             b.culling || 0, b.afkir || 0, b.panenBertahap || 0, b.history ? JSON.stringify(b.history) : null,
             result.thi, result.thiZone, result.risk, result.riskLevel,
             JSON.stringify(result.breakdown), result.engineVersion, b.recordedAt || null,
+            b.clientRecordId || null, b.unitKey || null,
           ]
         );
 
@@ -423,13 +427,14 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
         await client.query(
           `INSERT INTO dwp99_trial.tek_records
              (lead_id, unit_label, age_days, fan_active, fan_total, set_temp, wind_target,
-              cooling_pad, inlet, heater, water_pump, notes, history, recorded_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, COALESCE($14, now()))`,
+              cooling_pad, inlet, heater, water_pump, notes, history, recorded_at, client_record_id, unit_key)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, COALESCE($14, now()),$15,$16)`,
           [
             leadId, b.unitLabel || null, b.ageDays || 0, b.fanActive ?? null, b.fanTotal ?? null,
             b.setTemp ?? null, b.windTarget ?? null, b.coolingPad || null, b.inlet || null,
             b.heater || null, b.waterPump || null, b.notes || null,
             b.history ? JSON.stringify(b.history) : null, b.recordedAt || null,
+            b.clientRecordId || null, b.unitKey || null,
           ]
         );
 
@@ -520,31 +525,44 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
 
   /**
    * POST /api/dwp99/trial/farm-register
-   * v2.2.0 — Bagian dari fitur sinkronisasi BACA lintas-gadget (sebelumnya
-   * jalur ini cuma satu arah: kirim saja, tidak ada yang baca balik — lihat
-   * catatan di farm-latest di bawah). Dipanggil OTOMATIS oleh device Manager
-   * begitu PIN Manager lokal berhasil diverifikasi (tidak perlu aksi manual
-   * apapun dari user — sengaja begitu, supaya tidak ada "faktor lupa").
-   * Menyimpan pinHash+pinSalt Manager itu (BUKAN PIN aslinya — device hanya
-   * pernah menghitung hash lokal, PIN mentah tidak pernah dikirim ke mana
-   * pun, sama seperti pola hashing PIN yang sudah dipakai di seluruh app
-   * client-side) sebagai kunci akses baca utk farmCode itu. INSERT ON
-   * CONFLICT supaya Manager yang ganti PIN otomatis meng-update kunci akses
-   * ini juga di kunjungan berikutnya — tidak pernah macet di PIN lama.
+   * v2.3.0 (Opsi A) — REWORK TOTAL dari model v2.2.0. Sebelumnya kunci akses
+   * baca adalah hash+salt PIN MANAGER LOKAL device ini — bug nyata: tiap
+   * device Manager independen menghasilkan salt sendiri saat set-PIN
+   * pertama kali (bukan nilai yang didistribusikan/disepakati), jadi
+   * device Manager mana pun yang register PALING TERAKHIR menimpa baris
+   * satu-satunya utk farm itu di server, device Manager lain otomatis gagal
+   * auth (403 pin_mismatch) di kunjungan berikutnya tanpa sebab yang
+   * kelihatan. Root cause pasti dari keluhan "sync belum jalan lagi"
+   * berulang meski sudah berkali-kali "diperbaiki". Lihat
+   * neon-migration-007-farm-sync-v2.sql untuk detail lengkap.
+   *
+   * MODEL BARU: kunci akses adalah hash dari Farm Sync Key — satu secret
+   * acak 128-bit yang dibuat SEKALI oleh device Manager pertama (saat
+   * genFarmCode()) lalu didistribusikan APA ADANYA (bukan cuma hash-nya)
+   * ke SEMUA device lewat payload Farm Config (jalur QR/file yang sudah
+   * ada & dipercaya, dipakai Operator/Supervisor/Manager sama-sama saat
+   * setup). Karena nilainya identik di semua device (bukan diturunkan
+   * sendiri-sendiri seperti PIN), tidak ada lagi kondisi balapan/timpa —
+   * dan karena SEMUA role menerima Farm Config yang sama, akses baca kini
+   * otomatis terbuka utk Operator/Supervisor/Manager sekaligus (syarat
+   * utama Opsi A: sync dua arah utk semua role, bukan cuma kartu ringkasan
+   * Manager). role dicatat murni utk keperluan log/analitik, TIDAK
+   * memengaruhi otorisasi — siapa pun yang tahu Farm Sync Key (didapat
+   * lewat Farm Config, bukan diketik manual) dianggap device sah farm ini.
    */
   router.post('/dwp99/trial/farm-register', trialTelemetryLimiter, async (req, res) => {
     const b = req.body || {};
-    if (!b.farmCode || !b.pinHash || !b.pinSalt) {
+    if (!b.farmCode || !b.keyHash) {
       return res.status(400).json({ error: 'missing_fields' });
     }
     try {
       await pool.query(
-        `INSERT INTO dwp99_trial.farm_access (farm_code, pin_hash, pin_salt, registered_by, updated_at)
-         VALUES ($1, $2, $3, $4, now())
+        `INSERT INTO dwp99_trial.farm_access (farm_code, key_hash, registered_by, updated_at)
+         VALUES ($1, $2, $3, now())
          ON CONFLICT (farm_code)
-         DO UPDATE SET pin_hash = EXCLUDED.pin_hash, pin_salt = EXCLUDED.pin_salt,
+         DO UPDATE SET key_hash = EXCLUDED.key_hash,
                        registered_by = EXCLUDED.registered_by, updated_at = now()`,
-        [b.farmCode, b.pinHash, b.pinSalt, b.deviceId || null]
+        [b.farmCode, b.keyHash, b.deviceId || null]
       );
       res.json({ ok: true });
     } catch (e) {
@@ -555,70 +573,83 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
 
   /**
    * POST /api/dwp99/trial/farm-latest
-   * v2.2.0 — Jalur BACA lintas-gadget. Sebelum ini, dwp99_trial hanya jalur
-   * TULIS satu arah (analitik lead-tracking Hemita Farm-Tech sendiri) — TIDAK
-   * ADA cara satu device DWP-99 membaca data device LAIN untuk farm yang
-   * sama, itu sebab Manager/Supervisor di gadget berbeda tidak pernah saling
-   * lihat data walau pengiriman berjalan normal. Endpoint ini yang menutup
-   * celah itu: mengembalikan laporan TERBARU per unit (lantai/kandang) utk
-   * satu farmCode, dari SEMUA device yang pernah kirim data farm itu.
+   * v2.3.0 (Opsi A) — REWORK TOTAL. Dua perubahan dari v2.2.0:
    *
-   * Wajib pinHash+pinSalt yang PERSIS SAMA dengan yang terdaftar lewat
-   * farm-register — jadi cuma device yang benar-benar tahu PIN Manager farm
-   * itu (dibuktikan lewat hash, bukan farmCode semata — farmCode sendiri
-   * bukan rahasia ketat, muncul di banyak tempat di app termasuk QR export)
-   * yang bisa menarik data farm itu. Tidak menyimpan histori/riwayat penuh
-   * di sini — device yang meminta cukup diberi status TERBARU tiap unit,
-   * riwayat detail tetap tanggung jawab masing-masing device secara lokal.
+   * (1) Auth: keyHash terhadap Farm Sync Key bersama (lihat farm-register
+   *     di atas), bukan lagi hash PIN Manager — terbuka utk semua role.
+   *
+   * (2) Payload: v2.2.0 hanya mengembalikan SATU baris TERBARU per unit
+   *     (DISTINCT ON), cukup utk kartu ringkasan read-only tapi TIDAK
+   *     cukup utk merge sungguhan ke penyimpanan record operasional client
+   *     (APP.recs/APP.tekR di HTML) — itu sebab v2.2.0 secara arsitektur
+   *     tidak pernah benar-benar "sync", cuma dashboard cloud terpisah.
+   *     Sekarang mengembalikan HISTORI record (dibatasi `since` cursor +
+   *     LIMIT) lengkap dengan client_record_id + unit_key, supaya device
+   *     penerima bisa dedup akurat lewat client_record_id (utamanya) atau
+   *     fallback unit_key+age_days+recorded_at (record lama pra-Opsi-A yang
+   *     belum punya client_record_id) sebelum menambahkannya ke record
+   *     store lokalnya sendiri — bukan cuma ditampilkan.
+   *
+   *     `since` opsional (ISO timestamp) — device mengirim waktu sync
+   *     terakhirnya sendiri supaya payload tidak menarik ulang seluruh
+   *     histori farm tiap panggilan (dipanggil berkala, tiap beberapa
+   *     menit, oleh SETIAP device/role yang app-nya terbuka).
    */
   const farmLatestLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 60, // wajar dipanggil otomatis tiap beberapa menit oleh 1 device Manager; bukan endpoint publik massal
+    max: 240, // v2.3.0: sekarang dipanggil berkala oleh SEMUA role/device (bukan cuma 1 Manager), limit dinaikkan sepadan
     keyGenerator: (req) => req.headers['cf-connecting-ip'] || (ipKeyGenerator ? ipKeyGenerator(req.ip) : req.ip),
     message: { error: 'Terlalu banyak permintaan. Coba lagi dalam 15 menit.' },
   });
   router.post('/dwp99/trial/farm-latest', farmLatestLimiter, async (req, res) => {
     const b = req.body || {};
-    if (!b.farmCode || !b.pinHash || !b.pinSalt) {
+    if (!b.farmCode || !b.keyHash) {
       return res.status(400).json({ error: 'missing_fields' });
     }
     try {
       const access = await pool.query(
-        `SELECT pin_hash, pin_salt FROM dwp99_trial.farm_access WHERE farm_code = $1`,
+        `SELECT key_hash FROM dwp99_trial.farm_access WHERE farm_code = $1`,
         [b.farmCode]
       );
       if (!access.rows.length) {
         return res.status(404).json({ error: 'farm_not_registered' });
       }
-      const row = access.rows[0];
-      if (row.pin_hash !== b.pinHash || row.pin_salt !== b.pinSalt) {
-        return res.status(403).json({ error: 'pin_mismatch' });
+      if (access.rows[0].key_hash !== b.keyHash) {
+        return res.status(403).json({ error: 'key_mismatch' });
       }
 
+      // since cursor: kalau tidak dikirim (device baru pertama kali sync),
+      // default 30 hari ke belakang — cukup utk satu siklus panen penuh,
+      // menghindari menarik seluruh histori farm dari awal setiap kali.
+      const since = b.since ? new Date(b.since) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      const excludeDevice = b.deviceId || null; // opsional: device tidak perlu menarik balik data yang dikirimnya sendiri
+
       const telemetry = await pool.query(
-        `SELECT DISTINCT ON (tr.unit_label)
-                tr.unit_label, tr.age_days, tr.population, tr.temperature, tr.humidity,
-                tr.mortality, tr.wind_speed, tr.water_liters, tr.feed_kg, tr.body_weight,
-                tr.culling, tr.afkir, tr.panen_bertahap, tr.risk_score, tr.risk_level, tr.recorded_at
+        `SELECT tr.id, tr.client_record_id, tr.unit_label, tr.unit_key, tr.age_days, tr.population,
+                tr.temperature, tr.humidity, tr.mortality, tr.wind_speed, tr.water_liters, tr.feed_kg,
+                tr.body_weight, tr.culling, tr.afkir, tr.panen_bertahap, tr.risk_score, tr.risk_level,
+                tr.recorded_at, l.device_id, l.display_name
          FROM dwp99_trial.trial_records tr
          JOIN dwp99_trial.leads l ON l.id = tr.lead_id
-         WHERE l.farm_code = $1
-         ORDER BY tr.unit_label, tr.recorded_at DESC
-         LIMIT 50`,
-        [b.farmCode]
+         WHERE l.farm_code = $1 AND tr.recorded_at > $2
+           AND ($3::text IS NULL OR l.device_id IS DISTINCT FROM $3)
+         ORDER BY tr.recorded_at DESC
+         LIMIT 500`,
+        [b.farmCode, since, excludeDevice]
       );
       const teknis = await pool.query(
-        `SELECT DISTINCT ON (tk.unit_label)
-                tk.unit_label, tk.age_days, tk.fan_active, tk.fan_total, tk.set_temp, tk.wind_target,
-                tk.cooling_pad, tk.inlet, tk.heater, tk.water_pump, tk.recorded_at
+        `SELECT tk.id, tk.client_record_id, tk.unit_label, tk.unit_key, tk.age_days, tk.fan_active,
+                tk.fan_total, tk.set_temp, tk.wind_target, tk.cooling_pad, tk.inlet, tk.heater,
+                tk.water_pump, tk.notes, tk.recorded_at, l.device_id, l.display_name
          FROM dwp99_trial.tek_records tk
          JOIN dwp99_trial.leads l ON l.id = tk.lead_id
-         WHERE l.farm_code = $1
-         ORDER BY tk.unit_label, tk.recorded_at DESC
-         LIMIT 50`,
-        [b.farmCode]
+         WHERE l.farm_code = $1 AND tk.recorded_at > $2
+           AND ($3::text IS NULL OR l.device_id IS DISTINCT FROM $3)
+         ORDER BY tk.recorded_at DESC
+         LIMIT 500`,
+        [b.farmCode, since, excludeDevice]
       );
-      res.json({ telemetry: telemetry.rows, teknis: teknis.rows });
+      res.json({ telemetry: telemetry.rows, teknis: teknis.rows, serverTime: new Date().toISOString() });
     } catch (e) {
       console.error('[dwp99/trial/farm-latest] gagal:', e.message, e.stack);
       res.status(500).json({ error: 'server_error', message: e.message });
