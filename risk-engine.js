@@ -61,7 +61,7 @@
 
 'use strict';
 
-const VERSION = '2.3.0'; // v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
+const VERSION = '2.4.0'; // v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
 
 // ----------------------------------------------------------------------------
 // TEMPERATURE-HUMIDITY ZONES (age-dependent)
@@ -601,6 +601,49 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
     keyGenerator: (req) => req.headers['cf-connecting-ip'] || (ipKeyGenerator ? ipKeyGenerator(req.ip) : req.ip),
     message: { error: 'Terlalu banyak permintaan. Coba lagi dalam 15 menit.' },
   });
+  /**
+   * POST /api/dwp99/trial/farm-config-push
+   * v2.4.0 — Menutup celah ditemukan setelah v2.3.0 aktif: tanggal chick-in
+   * (dan struktur kandang/lantai) yang diset/diubah Manager SETELAH setup
+   * awal tidak pernah sampai ke gadget lain, karena cloud-sync v2.3.0 cuma
+   * membawa RECORD OPERASIONAL (Telemetri/Teknis), bukan KONFIGURASI farm.
+   * Dipanggil fire-and-forget oleh device Manager tiap saveFarm()/saveBS()
+   * (lihat pushFarmConfig() di client) — auth pakai Farm Sync Key yang sama
+   * dengan farm-register/farm-latest, satu baris TERBARU per farm (UPSERT).
+   */
+  router.post('/dwp99/trial/farm-config-push', trialTelemetryLimiter, async (req, res) => {
+    const b = req.body || {};
+    if (!b.farmCode || !b.keyHash) {
+      return res.status(400).json({ error: 'missing_fields' });
+    }
+    try {
+      const access = await pool.query(
+        `SELECT key_hash FROM dwp99_trial.farm_access WHERE farm_code = $1`,
+        [b.farmCode]
+      );
+      if (!access.rows.length) return res.status(404).json({ error: 'farm_not_registered' });
+      if (access.rows[0].key_hash !== b.keyHash) return res.status(403).json({ error: 'key_mismatch' });
+
+      await pool.query(
+        `INSERT INTO dwp99_trial.farm_config
+           (farm_code, chick_in, cycle_id, pop_per_floor, barn_count, floor_count, barn_names, updated_by, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now())
+         ON CONFLICT (farm_code) DO UPDATE SET
+           chick_in = EXCLUDED.chick_in, cycle_id = EXCLUDED.cycle_id,
+           pop_per_floor = EXCLUDED.pop_per_floor, barn_count = EXCLUDED.barn_count,
+           floor_count = EXCLUDED.floor_count, barn_names = EXCLUDED.barn_names,
+           updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [b.farmCode, b.chickIn || null, b.cycleId || null, b.popPerFloor || null,
+         b.barnCount || null, b.floorCount || null, b.barnNames ? JSON.stringify(b.barnNames) : null,
+         b.deviceId || null]
+      );
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('[dwp99/trial/farm-config-push] gagal:', e.message, e.stack);
+      res.status(500).json({ error: 'server_error', message: e.message });
+    }
+  });
+
   router.post('/dwp99/trial/farm-latest', farmLatestLimiter, async (req, res) => {
     const b = req.body || {};
     if (!b.farmCode || !b.keyHash) {
@@ -649,7 +692,16 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
          LIMIT 500`,
         [b.farmCode, since, excludeDevice]
       );
-      res.json({ telemetry: telemetry.rows, teknis: teknis.rows, serverTime: new Date().toISOString() });
+      const farmConfig = await pool.query(
+        `SELECT chick_in, cycle_id, pop_per_floor, barn_count, floor_count, barn_names, updated_at
+         FROM dwp99_trial.farm_config WHERE farm_code = $1`,
+        [b.farmCode]
+      );
+      res.json({
+        telemetry: telemetry.rows, teknis: teknis.rows,
+        farmConfig: farmConfig.rows[0] || null, // v2.4.0: chick-in date & struktur kandang, lihat farm-config-push di atas
+        serverTime: new Date().toISOString(),
+      });
     } catch (e) {
       console.error('[dwp99/trial/farm-latest] gagal:', e.message, e.stack);
       res.status(500).json({ error: 'server_error', message: e.message });
