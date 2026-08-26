@@ -61,7 +61,7 @@
 
 'use strict';
 
-const VERSION = '2.4.0'; // v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
+const VERSION = '2.5.0'; // v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
 
 // ----------------------------------------------------------------------------
 // TEMPERATURE-HUMIDITY ZONES (age-dependent)
@@ -644,6 +644,55 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
     }
   });
 
+  /**
+   * POST /api/dwp99/trial/farm-reset-push
+   * v2.5.0 — Dua tingkat hapus siklus (keputusan HEMITA setelah ditemukan
+   * clrData() sebelumnya SELALU menghapus SEMUA siklus tanpa filter cycleId,
+   * dan tidak pernah tersinkron ke gadget lain sama sekali):
+   *   - eventType 'cycle_clear' + cycleId: histori siklus LAIN tetap ada
+   *   - eventType 'full_wipe' (cycleId null): wipe total, HANYA setelah
+   *     Manager verifikasi ulang PIN-nya sendiri di client (bukan SPW —
+   *     lihat catatan di client, SPW cuma fallback login lama, bukan
+   *     gerbang aksi destruktif)
+   * Device pemicu sudah hapus lokal duluan (tidak menunggu roundtrip ini);
+   * endpoint ini murni mencatat event supaya gadget LAIN ikut menghapus
+   * lewat farm-latest. full_wipe juga mencatat farm_config.archived_at —
+   * PENANDA PASIF SAJA per keputusan HEMITA, belum mengubah perilaku
+   * apapun di app/API ini.
+   */
+  router.post('/dwp99/trial/farm-reset-push', trialTelemetryLimiter, async (req, res) => {
+    const b = req.body || {};
+    if (!b.farmCode || !b.keyHash || !['cycle_clear', 'full_wipe'].includes(b.eventType)) {
+      return res.status(400).json({ error: 'missing_fields' });
+    }
+    try {
+      const access = await pool.query(
+        `SELECT key_hash FROM dwp99_trial.farm_access WHERE farm_code = $1`,
+        [b.farmCode]
+      );
+      if (!access.rows.length) return res.status(404).json({ error: 'farm_not_registered' });
+      if (access.rows[0].key_hash !== b.keyHash) return res.status(403).json({ error: 'key_mismatch' });
+
+      await pool.query(
+        `INSERT INTO dwp99_trial.farm_reset_events (farm_code, event_type, cycle_id, device_id)
+         VALUES ($1,$2,$3,$4)`,
+        [b.farmCode, b.eventType, b.eventType === 'cycle_clear' ? (b.cycleId || null) : null, b.deviceId || null]
+      );
+      if (b.eventType === 'full_wipe') {
+        await pool.query(
+          `INSERT INTO dwp99_trial.farm_config (farm_code, archived_at)
+           VALUES ($1, now())
+           ON CONFLICT (farm_code) DO UPDATE SET archived_at = now()`,
+          [b.farmCode]
+        );
+      }
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('[dwp99/trial/farm-reset-push] gagal:', e.message, e.stack);
+      res.status(500).json({ error: 'server_error', message: e.message });
+    }
+  });
+
   router.post('/dwp99/trial/farm-latest', farmLatestLimiter, async (req, res) => {
     const b = req.body || {};
     if (!b.farmCode || !b.keyHash) {
@@ -697,9 +746,16 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
          FROM dwp99_trial.farm_config WHERE farm_code = $1`,
         [b.farmCode]
       );
+      const resetEvents = await pool.query(
+        `SELECT event_type, cycle_id, created_at FROM dwp99_trial.farm_reset_events
+         WHERE farm_code = $1 AND created_at > $2
+         ORDER BY created_at ASC`, // ASC: kalau ada full_wipe DAN cycle_clear dlm satu window, client menerapkan urut waktu
+        [b.farmCode, since]
+      );
       res.json({
         telemetry: telemetry.rows, teknis: teknis.rows,
-        farmConfig: farmConfig.rows[0] || null, // v2.4.0: chick-in date & struktur kandang, lihat farm-config-push di atas
+        farmConfig: farmConfig.rows[0] || null,
+        resetEvents: resetEvents.rows, // v2.5.0: lihat farm-reset-push di atas
         serverTime: new Date().toISOString(),
       });
     } catch (e) {
