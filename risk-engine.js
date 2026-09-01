@@ -61,7 +61,7 @@
 
 'use strict';
 
-const VERSION = '2.5.0'; // v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
+const VERSION = '2.6.0'; // v2.6.0: farm-config-push & farm-latest now carry per-barn floors[] (menggantikan floor_count tunggal, floor_count tetap disinkronkan = MAX(floors) utk backward-compat), material (Struktur Kandang), df{managerName,phone,email} & loc{province..postalCode} (Data Farm/Lokasi Farm, Manager UI v4.2.0) — lihat neon-migration-010-farm-profile.sql. df/loc CLOUD-SYNC SAJA per keputusan HEMITA, tidak pernah muncul di endpoint manapun selain farm-config-push/farm-latest (bukan di export/QR, itu murni client-side); v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
 
 // ----------------------------------------------------------------------------
 // TEMPERATURE-HUMIDITY ZONES (age-dependent)
@@ -610,6 +610,10 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
    * Dipanggil fire-and-forget oleh device Manager tiap saveFarm()/saveBS()
    * (lihat pushFarmConfig() di client) — auth pakai Farm Sync Key yang sama
    * dengan farm-register/farm-latest, satu baris TERBARU per farm (UPSERT).
+   * v2.6.0 — tambah floors[] (per-kandang, floor_count lama tetap
+   * disinkron = MAX(floors) utk backward-compat), material, df{}/loc{}
+   * (Data Farm/Lokasi Farm, client v4.2.0, saveDataLokasiFarm()) —
+   * lihat neon-migration-010-farm-profile.sql.
    */
   router.post('/dwp99/trial/farm-config-push', trialTelemetryLimiter, async (req, res) => {
     const b = req.body || {};
@@ -624,17 +628,39 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
       if (!access.rows.length) return res.status(404).json({ error: 'farm_not_registered' });
       if (access.rows[0].key_hash !== b.keyHash) return res.status(403).json({ error: 'key_mismatch' });
 
+      const df = b.df || {};
+      const loc = b.loc || {};
       await pool.query(
         `INSERT INTO dwp99_trial.farm_config
-           (farm_code, chick_in, cycle_id, pop_per_floor, barn_count, floor_count, barn_names, updated_by, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8, now())
+           (farm_code, chick_in, cycle_id, pop_per_floor, barn_count, floor_count, barn_names,
+            floors, material, manager_name, manager_phone, manager_email,
+            province, city, district, village, dusun, rt_rw, street, postal_code,
+            updated_by, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21, now())
          ON CONFLICT (farm_code) DO UPDATE SET
            chick_in = EXCLUDED.chick_in, cycle_id = EXCLUDED.cycle_id,
            pop_per_floor = EXCLUDED.pop_per_floor, barn_count = EXCLUDED.barn_count,
            floor_count = EXCLUDED.floor_count, barn_names = EXCLUDED.barn_names,
+           floors = COALESCE(EXCLUDED.floors, dwp99_trial.farm_config.floors),
+           material = COALESCE(EXCLUDED.material, dwp99_trial.farm_config.material),
+           manager_name = COALESCE(EXCLUDED.manager_name, dwp99_trial.farm_config.manager_name),
+           manager_phone = COALESCE(EXCLUDED.manager_phone, dwp99_trial.farm_config.manager_phone),
+           manager_email = COALESCE(EXCLUDED.manager_email, dwp99_trial.farm_config.manager_email),
+           province = COALESCE(EXCLUDED.province, dwp99_trial.farm_config.province),
+           city = COALESCE(EXCLUDED.city, dwp99_trial.farm_config.city),
+           district = COALESCE(EXCLUDED.district, dwp99_trial.farm_config.district),
+           village = COALESCE(EXCLUDED.village, dwp99_trial.farm_config.village),
+           dusun = COALESCE(EXCLUDED.dusun, dwp99_trial.farm_config.dusun),
+           rt_rw = COALESCE(EXCLUDED.rt_rw, dwp99_trial.farm_config.rt_rw),
+           street = COALESCE(EXCLUDED.street, dwp99_trial.farm_config.street),
+           postal_code = COALESCE(EXCLUDED.postal_code, dwp99_trial.farm_config.postal_code),
            updated_by = EXCLUDED.updated_by, updated_at = now()`,
         [b.farmCode, b.chickIn || null, b.cycleId || null, b.popPerFloor || null,
          b.barnCount || null, b.floorCount || null, b.barnNames ? JSON.stringify(b.barnNames) : null,
+         b.floors ? JSON.stringify(b.floors) : null, b.material || null,
+         df.managerName || null, df.phone || null, df.email || null,
+         loc.province || null, loc.city || null, loc.district || null, loc.village || null,
+         loc.dusun || null, loc.rtRw || null, loc.street || null, loc.postalCode || null,
          b.deviceId || null]
       );
       res.json({ ok: true });
@@ -742,7 +768,11 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
         [b.farmCode, since, excludeDevice]
       );
       const farmConfig = await pool.query(
-        `SELECT chick_in, cycle_id, pop_per_floor, barn_count, floor_count, barn_names, updated_at
+        `SELECT chick_in, cycle_id, pop_per_floor, barn_count, floor_count, barn_names, updated_at,
+                floors, material,
+                json_build_object('managerName', manager_name, 'phone', manager_phone, 'email', manager_email) AS df,
+                json_build_object('province', province, 'city', city, 'district', district, 'village', village,
+                                   'dusun', dusun, 'rtRw', rt_rw, 'street', street, 'postalCode', postal_code) AS loc
          FROM dwp99_trial.farm_config WHERE farm_code = $1`,
         [b.farmCode]
       );
