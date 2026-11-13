@@ -61,7 +61,7 @@
 
 'use strict';
 
-const VERSION = '2.10.0'; // v2.10.0: farm-config-push & farm-latest now also carry doc_info[] (Tipe DOC/Nama Hatchery/Lokasi Hatchery per kandang) & pakan_config[] (Manajemen Pakan: Pakan Datang + log Mutasi Masuk/Keluar per kandang) — Supervisor isi/ubah, Manager lihat saja (Panel Supervisor/Teknis v4.9.0). See neon-migration-014-doc-pakan.sql; v2.9.0: /dwp99/trial/telemetry now accepts Mortalitas/Culling/Afkir Pagi+Malam breakdown, Berat Jantan/Betina, Kondisi Ayam (Operator-only, replaces Laporan WA Harian for that role) — client v4.5.0. /dwp99/trial/teknis now accepts panenEntries[]/panenTotal (Panen Bertahap moved here from Telemetri, Supervisor-only, multi-entry/day). See neon-migration-013-telemetri-v450-fields.sql; v2.8.0: farm-config-push & farm-latest now also carry kandang_config[] (Arah/Dimensi/Kontroler per kandang + Cell Deck/Cooling Pad & Blower/Fan per lantai — Manager UI "Konfigurasi Farm" v4.4.0) — lihat neon-migration-012-kandang-config.sql. Bukan data pribadi, boleh via cloud+export (beda dgn df/loc); v2.7.0: farm-config-push & farm-latest now also carry chick_in_by_barn[] (per kandang, Manager UI "Periode Farm" v4.3.0 — chick_in kolom lama tetap disinkronkan = chickInByBarn[0] utk backward-compat) — lihat neon-migration-011-chickin-per-barn.sql; v2.6.0: farm-config-push & farm-latest now carry per-barn floors[] (menggantikan floor_count tunggal, floor_count tetap disinkronkan = MAX(floors) utk backward-compat), material (Struktur Kandang), df{managerName,phone,email} & loc{province..postalCode} (Data Farm/Lokasi Farm, Manager UI v4.2.0) — lihat neon-migration-010-farm-profile.sql. df/loc CLOUD-SYNC SAJA per keputusan HEMITA, tidak pernah muncul di endpoint manapun selain farm-config-push/farm-latest (bukan di export/QR, itu murni client-side); v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
+const VERSION = '2.11.0'; // v2.11.0: (a) trial_records/tek_records now store cycle_id (client v4.13.4 sends cycleId) and farm-latest returns it, so a device can tell which cycle a row belongs to; (b) farm-latest now ALSO returns the fields it silently omitted before — teknis panen_entries/panen_total/history, telemetry thi/thi_zone/history/Pagi-Malam/Jantan-Betina — without them a Manager device never received Panen Bertahap from the Supervisor's device and cloud-merged records had thi=null; (c) farm-config-push guards cycle_id/chick_in/chick_in_by_barn with cycle_started_at (a stale tablet can no longer overwrite a newer Cycle ID); farm-latest returns cycle_started_at; (d) NEW cloud archive of cycle KPI snapshots: POST /dwp99/trial/cycle-archive-push | -list | -delete (dwp99_trial.cycle_archive, soft delete). See neon-migration-015-cycle-archive.sql; v2.10.0: farm-config-push & farm-latest now also carry doc_info[] (Tipe DOC/Nama Hatchery/Lokasi Hatchery per kandang) & pakan_config[] (Manajemen Pakan: Pakan Datang + log Mutasi Masuk/Keluar per kandang) — Supervisor isi/ubah, Manager lihat saja (Panel Supervisor/Teknis v4.9.0). See neon-migration-014-doc-pakan.sql; v2.9.0: /dwp99/trial/telemetry now accepts Mortalitas/Culling/Afkir Pagi+Malam breakdown, Berat Jantan/Betina, Kondisi Ayam (Operator-only, replaces Laporan WA Harian for that role) — client v4.5.0. /dwp99/trial/teknis now accepts panenEntries[]/panenTotal (Panen Bertahap moved here from Telemetri, Supervisor-only, multi-entry/day). See neon-migration-013-telemetri-v450-fields.sql; v2.8.0: farm-config-push & farm-latest now also carry kandang_config[] (Arah/Dimensi/Kontroler per kandang + Cell Deck/Cooling Pad & Blower/Fan per lantai — Manager UI "Konfigurasi Farm" v4.4.0) — lihat neon-migration-012-kandang-config.sql. Bukan data pribadi, boleh via cloud+export (beda dgn df/loc); v2.7.0: farm-config-push & farm-latest now also carry chick_in_by_barn[] (per kandang, Manager UI "Periode Farm" v4.3.0 — chick_in kolom lama tetap disinkronkan = chickInByBarn[0] utk backward-compat) — lihat neon-migration-011-chickin-per-barn.sql; v2.6.0: farm-config-push & farm-latest now carry per-barn floors[] (menggantikan floor_count tunggal, floor_count tetap disinkronkan = MAX(floors) utk backward-compat), material (Struktur Kandang), df{managerName,phone,email} & loc{province..postalCode} (Data Farm/Lokasi Farm, Manager UI v4.2.0) — lihat neon-migration-010-farm-profile.sql. df/loc CLOUD-SYNC SAJA per keputusan HEMITA, tidak pernah muncul di endpoint manapun selain farm-config-push/farm-latest (bukan di export/QR, itu murni client-side); v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
 
 // ----------------------------------------------------------------------------
 // TEMPERATURE-HUMIDITY ZONES (age-dependent)
@@ -369,9 +369,9 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
               mortality_pagi, mortality_malam, culling_pagi, culling_malam, afkir_pagi, afkir_malam,
               body_weight_jantan, body_weight_betina,
               sebaran_ayam, sebaran_ayam_lain, kondisi_ayam, kondisi_ayam_panting, kondisi_ayam_sakit,
-              kondisi_ayam_lain, catatan_operator)
+              kondisi_ayam_lain, catatan_operator, cycle_id)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21, COALESCE($22, now()),$23,$24,
-                   $25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39)`,
+                   $25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40)`,
           [
             leadId, b.unitLabel || null, b.ageDays || 0, b.population || 0, b.temperature, b.humidity,
             b.mortality || 0, b.windSpeed ?? 2, b.waterLiters || 0, b.feedKg || 0, b.bodyWeight || null,
@@ -384,6 +384,7 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
             b.bodyWeightJantan ?? null, b.bodyWeightBetina ?? null,
             b.sebaranAyam || null, b.sebaranAyamLain || null, b.kondisiAyam || null, b.kondisiAyamPanting ?? null,
             b.kondisiAyamSakit || null, b.kondisiAyamLain || null, b.catatanOperator || null,
+            b.cycleId || null, // v2.11.0
           ]
         );
 
@@ -446,8 +447,8 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
           `INSERT INTO dwp99_trial.tek_records
              (lead_id, unit_label, age_days, fan_active, fan_total, set_temp, wind_target,
               cooling_pad, inlet, heater, water_pump, notes, history, recorded_at, client_record_id, unit_key,
-              panen_entries, panen_total)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, COALESCE($14, now()),$15,$16,$17,$18)`,
+              panen_entries, panen_total, cycle_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, COALESCE($14, now()),$15,$16,$17,$18,$19)`,
           [
             leadId, b.unitLabel || null, b.ageDays || 0, b.fanActive ?? null, b.fanTotal ?? null,
             b.setTemp ?? null, b.windTarget ?? null, b.coolingPad || null, b.inlet || null,
@@ -455,6 +456,7 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
             b.history ? JSON.stringify(b.history) : null, b.recordedAt || null,
             b.clientRecordId || null, b.unitKey || null,
             b.panenEntries ? JSON.stringify(b.panenEntries) : null, b.panenTotal ?? null,
+            b.cycleId || null, // v2.11.0
           ]
         );
 
@@ -655,13 +657,18 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
            (farm_code, chick_in, chick_in_by_barn, cycle_id, pop_per_floor, barn_count, floor_count, barn_names,
             floors, material, kandang_config, doc_info, pakan_config, manager_name, manager_phone, manager_email,
             province, city, district, village, dusun, rt_rw, street, postal_code,
-            updated_by, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25, now())
+            updated_by, cycle_started_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26, now())
          ON CONFLICT (farm_code) DO UPDATE SET
-           chick_in = EXCLUDED.chick_in, cycle_id = EXCLUDED.cycle_id,
+           -- v2.11.0 GUARD: kelompok siklus hanya diubah bila cycle_started_at kiriman >= yang tersimpan
+           -- (atau yang tersimpan masih NULL). Tablet basi (kirim NULL/lebih lama) -> kelompok ini DIABAIKAN,
+           -- field lain (pakan_config/doc_info/dst) tetap diterapkan.
+           chick_in = CASE WHEN (dwp99_trial.farm_config.cycle_started_at IS NULL OR EXCLUDED.cycle_started_at >= dwp99_trial.farm_config.cycle_started_at) THEN EXCLUDED.chick_in ELSE dwp99_trial.farm_config.chick_in END,
+           cycle_id = CASE WHEN (dwp99_trial.farm_config.cycle_started_at IS NULL OR EXCLUDED.cycle_started_at >= dwp99_trial.farm_config.cycle_started_at) THEN COALESCE(EXCLUDED.cycle_id, dwp99_trial.farm_config.cycle_id) ELSE dwp99_trial.farm_config.cycle_id END,
+           cycle_started_at = CASE WHEN (dwp99_trial.farm_config.cycle_started_at IS NULL OR EXCLUDED.cycle_started_at >= dwp99_trial.farm_config.cycle_started_at) THEN COALESCE(EXCLUDED.cycle_started_at, dwp99_trial.farm_config.cycle_started_at) ELSE dwp99_trial.farm_config.cycle_started_at END,
            pop_per_floor = EXCLUDED.pop_per_floor, barn_count = EXCLUDED.barn_count,
            floor_count = EXCLUDED.floor_count, barn_names = EXCLUDED.barn_names,
-           chick_in_by_barn = COALESCE(EXCLUDED.chick_in_by_barn, dwp99_trial.farm_config.chick_in_by_barn),
+           chick_in_by_barn = CASE WHEN (dwp99_trial.farm_config.cycle_started_at IS NULL OR EXCLUDED.cycle_started_at >= dwp99_trial.farm_config.cycle_started_at) THEN COALESCE(EXCLUDED.chick_in_by_barn, dwp99_trial.farm_config.chick_in_by_barn) ELSE dwp99_trial.farm_config.chick_in_by_barn END,
            floors = COALESCE(EXCLUDED.floors, dwp99_trial.farm_config.floors),
            material = COALESCE(EXCLUDED.material, dwp99_trial.farm_config.material),
            kandang_config = COALESCE(EXCLUDED.kandang_config, dwp99_trial.farm_config.kandang_config),
@@ -689,7 +696,7 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
          df.managerName || null, df.phone || null, df.email || null,
          loc.province || null, loc.city || null, loc.district || null, loc.village || null,
          loc.dusun || null, loc.rtRw || null, loc.street || null, loc.postalCode || null,
-         b.deviceId || null]
+         b.deviceId || null, b.cycleStartedAt || null]
       );
       res.json({ ok: true });
     } catch (e) {
@@ -774,6 +781,9 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
         `SELECT tr.id, tr.client_record_id, tr.unit_label, tr.unit_key, tr.age_days, tr.population,
                 tr.temperature, tr.humidity, tr.mortality, tr.wind_speed, tr.water_liters, tr.feed_kg,
                 tr.body_weight, tr.culling, tr.afkir, tr.panen_bertahap, tr.risk_score, tr.risk_level,
+                tr.cycle_id, tr.thi, tr.thi_zone, tr.history,
+                tr.mortality_pagi, tr.mortality_malam, tr.culling_pagi, tr.culling_malam, tr.afkir_pagi, tr.afkir_malam,
+                tr.body_weight_jantan, tr.body_weight_betina,
                 tr.recorded_at, l.device_id, l.display_name
          FROM dwp99_trial.trial_records tr
          JOIN dwp99_trial.leads l ON l.id = tr.lead_id
@@ -786,7 +796,8 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
       const teknis = await pool.query(
         `SELECT tk.id, tk.client_record_id, tk.unit_label, tk.unit_key, tk.age_days, tk.fan_active,
                 tk.fan_total, tk.set_temp, tk.wind_target, tk.cooling_pad, tk.inlet, tk.heater,
-                tk.water_pump, tk.notes, tk.recorded_at, l.device_id, l.display_name
+                tk.water_pump, tk.notes, tk.cycle_id, tk.panen_entries, tk.panen_total, tk.history,
+                tk.recorded_at, l.device_id, l.display_name
          FROM dwp99_trial.tek_records tk
          JOIN dwp99_trial.leads l ON l.id = tk.lead_id
          WHERE l.farm_code = $1 AND tk.recorded_at > $2
@@ -797,7 +808,7 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
       );
       const farmConfig = await pool.query(
         `SELECT chick_in, chick_in_by_barn, cycle_id, pop_per_floor, barn_count, floor_count, barn_names, updated_at,
-                floors, material, kandang_config, doc_info, pakan_config,
+                floors, material, kandang_config, doc_info, pakan_config, cycle_started_at,
                 json_build_object('managerName', manager_name, 'phone', manager_phone, 'email', manager_email) AS df,
                 json_build_object('province', province, 'city', city, 'district', district, 'village', village,
                                    'dusun', dusun, 'rtRw', rt_rw, 'street', street, 'postalCode', postal_code) AS loc
@@ -818,6 +829,118 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
       });
     } catch (e) {
       console.error('[dwp99/trial/farm-latest] gagal:', e.message, e.stack);
+      res.status(500).json({ error: 'server_error', message: e.message });
+    }
+  });
+
+  // ==========================================================================
+  // v2.11.0 — ARSIP SIKLUS DI CLOUD (dwp99_trial.cycle_archive)
+  // Snapshot KPI per farm/siklus/kandang, ditulis Manager saat Tutup Siklus
+  // (client v4.13.4+). Akses = Farm Sync Key yang sama dgn farm-latest.
+  // Server TIDAK tahu role (sama seperti endpoint lain) — pembatasan
+  // "Manager saja" ada di UI client; kunci Farm Sync Key = device sah farm.
+  // ==========================================================================
+  const MAX_SNAPSHOT_BYTES = 64 * 1024;
+  const MAX_SNAPSHOTS_PER_PUSH = 20;
+  async function authFarm(b) {
+    if (!b.farmCode || !b.keyHash) return { status: 400, error: 'missing_fields' };
+    const access = await pool.query(`SELECT key_hash FROM dwp99_trial.farm_access WHERE farm_code = $1`, [b.farmCode]);
+    if (!access.rows.length) return { status: 404, error: 'farm_not_registered' };
+    if (access.rows[0].key_hash !== b.keyHash) return { status: 403, error: 'key_mismatch' };
+    return null;
+  }
+  function validSnapshot(s) {
+    if (!s || typeof s !== 'object') return 'not_object';
+    if (typeof s.cycleId !== 'string' || !s.cycleId || s.cycleId.length > 64) return 'bad_cycleId';
+    if (typeof s.barnName !== 'string' || !s.barnName || s.barnName.length > 64) return 'bad_barnName';
+    if (!Array.isArray(s.weekly) || s.weekly.length > 12) return 'bad_weekly';
+    if (s.closedAt != null && Number.isNaN(Date.parse(s.closedAt))) return 'bad_closedAt';
+    if (Buffer.byteLength(JSON.stringify(s), 'utf8') > MAX_SNAPSHOT_BYTES) return 'too_large';
+    return null;
+  }
+
+  /** POST /api/dwp99/trial/cycle-archive-push  { farmCode, keyHash, deviceId, snapshots:[...] } */
+  router.post('/dwp99/trial/cycle-archive-push', trialTelemetryLimiter, async (req, res) => {
+    const b = req.body || {};
+    try {
+      const denied = await authFarm(b);
+      if (denied) return res.status(denied.status).json({ error: denied.error });
+      if (!Array.isArray(b.snapshots) || !b.snapshots.length || b.snapshots.length > MAX_SNAPSHOTS_PER_PUSH) {
+        return res.status(400).json({ error: 'bad_snapshots' });
+      }
+      for (const s of b.snapshots) {
+        const bad = validSnapshot(s);
+        if (bad) return res.status(400).json({ error: 'invalid_snapshot', detail: bad });
+      }
+      const saved = [];
+      for (const s of b.snapshots) {
+        const r = await pool.query(
+          `INSERT INTO dwp99_trial.cycle_archive (farm_code, cycle_id, barn_name, snapshot, closed_at, updated_by)
+           VALUES ($1,$2,$3,$4,$5,$6)
+           ON CONFLICT (farm_code, cycle_id, barn_name) DO UPDATE SET
+             snapshot   = CASE WHEN EXCLUDED.closed_at IS NULL OR dwp99_trial.cycle_archive.closed_at IS NULL
+                                    OR EXCLUDED.closed_at >= dwp99_trial.cycle_archive.closed_at
+                               THEN EXCLUDED.snapshot ELSE dwp99_trial.cycle_archive.snapshot END,
+             closed_at  = CASE WHEN EXCLUDED.closed_at IS NULL OR dwp99_trial.cycle_archive.closed_at IS NULL
+                                    OR EXCLUDED.closed_at >= dwp99_trial.cycle_archive.closed_at
+                               THEN EXCLUDED.closed_at ELSE dwp99_trial.cycle_archive.closed_at END,
+             -- snapshot IDENTIK yg sudah dihapus tidak "hidup lagi" hanya karena tablet lain push ulang;
+             -- ditutup ulang (closed_at beda) = sengaja, jadi dipulihkan.
+             deleted_at = CASE WHEN dwp99_trial.cycle_archive.deleted_at IS NOT NULL
+                                    AND EXCLUDED.closed_at IS NOT DISTINCT FROM dwp99_trial.cycle_archive.closed_at
+                               THEN dwp99_trial.cycle_archive.deleted_at ELSE NULL END,
+             updated_by = EXCLUDED.updated_by, updated_at = now()
+           RETURNING cycle_id, barn_name, (deleted_at IS NOT NULL) AS deleted`,
+          [b.farmCode, s.cycleId, s.barnName, JSON.stringify(s), s.closedAt || null, b.deviceId || null]
+        );
+        saved.push(r.rows[0]);
+      }
+      res.json({ ok: true, saved });
+    } catch (e) {
+      console.error('[dwp99/trial/cycle-archive-push] gagal:', e.message, e.stack);
+      res.status(500).json({ error: 'server_error', message: e.message });
+    }
+  });
+
+  /** POST /api/dwp99/trial/cycle-archive-list  { farmCode, keyHash } -> { snapshots:[...] } */
+  router.post('/dwp99/trial/cycle-archive-list', farmLatestLimiter, async (req, res) => {
+    const b = req.body || {};
+    try {
+      const denied = await authFarm(b);
+      if (denied) return res.status(denied.status).json({ error: denied.error });
+      const r = await pool.query(
+        `SELECT snapshot, closed_at, updated_at FROM dwp99_trial.cycle_archive
+          WHERE farm_code = $1 AND deleted_at IS NULL
+          ORDER BY closed_at NULLS LAST, id LIMIT 500`,
+        [b.farmCode]
+      );
+      res.json({ snapshots: r.rows.map((x) => x.snapshot), serverTime: new Date().toISOString() });
+    } catch (e) {
+      console.error('[dwp99/trial/cycle-archive-list] gagal:', e.message, e.stack);
+      res.status(500).json({ error: 'server_error', message: e.message });
+    }
+  });
+
+  /** POST /api/dwp99/trial/cycle-archive-delete  { farmCode, keyHash, items:[{cycleId,barnName}] } — soft delete */
+  router.post('/dwp99/trial/cycle-archive-delete', trialTelemetryLimiter, async (req, res) => {
+    const b = req.body || {};
+    try {
+      const denied = await authFarm(b);
+      if (denied) return res.status(denied.status).json({ error: denied.error });
+      if (!Array.isArray(b.items) || !b.items.length || b.items.length > 50) return res.status(400).json({ error: 'bad_items' });
+      let n = 0;
+      for (const it of b.items) {
+        if (!it || typeof it.cycleId !== 'string' || typeof it.barnName !== 'string') continue;
+        const r = await pool.query(
+          `UPDATE dwp99_trial.cycle_archive SET deleted_at = now(), updated_by = $4, updated_at = now()
+            WHERE farm_code = $1 AND cycle_id = $2 AND barn_name = $3 AND deleted_at IS NULL`,
+          [b.farmCode, it.cycleId, it.barnName, b.deviceId || null]
+        );
+        n += r.rowCount;
+      }
+      res.json({ ok: true, deleted: n });
+    } catch (e) {
+      console.error('[dwp99/trial/cycle-archive-delete] gagal:', e.message, e.stack);
       res.status(500).json({ error: 'server_error', message: e.message });
     }
   });
