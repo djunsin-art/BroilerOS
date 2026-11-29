@@ -61,7 +61,7 @@
 
 'use strict';
 
-const VERSION = '2.12.0'; // v2.12.0: farm-config-push — doc_info & pakan_config (data milik SIKLUS) kini ikut dijaga: ditolak bila pengirim tablet basi (cycle_started_at lebih lama/NULL DAN cycle_id berbeda dgn server), sehingga reset siklus (log pakan/DOC dikosongkan Manager) tidak 'hidup lagi' dari tablet lama. Klien lama yg sudah mengadopsi cycle_id baru tetap diterima (cycle_id sama). v2.11.0: (a) trial_records/tek_records now store cycle_id (client v4.13.4 sends cycleId) and farm-latest returns it, so a device can tell which cycle a row belongs to; (b) farm-latest now ALSO returns the fields it silently omitted before — teknis panen_entries/panen_total/history, telemetry thi/thi_zone/history/Pagi-Malam/Jantan-Betina — without them a Manager device never received Panen Bertahap from the Supervisor's device and cloud-merged records had thi=null; (c) farm-config-push guards cycle_id/chick_in/chick_in_by_barn with cycle_started_at (a stale tablet can no longer overwrite a newer Cycle ID); farm-latest returns cycle_started_at; (d) NEW cloud archive of cycle KPI snapshots: POST /dwp99/trial/cycle-archive-push | -list | -delete (dwp99_trial.cycle_archive, soft delete). See neon-migration-015-cycle-archive.sql; v2.10.0: farm-config-push & farm-latest now also carry doc_info[] (Tipe DOC/Nama Hatchery/Lokasi Hatchery per kandang) & pakan_config[] (Manajemen Pakan: Pakan Datang + log Mutasi Masuk/Keluar per kandang) — Supervisor isi/ubah, Manager lihat saja (Panel Supervisor/Teknis v4.9.0). See neon-migration-014-doc-pakan.sql; v2.9.0: /dwp99/trial/telemetry now accepts Mortalitas/Culling/Afkir Pagi+Malam breakdown, Berat Jantan/Betina, Kondisi Ayam (Operator-only, replaces Laporan WA Harian for that role) — client v4.5.0. /dwp99/trial/teknis now accepts panenEntries[]/panenTotal (Panen Bertahap moved here from Telemetri, Supervisor-only, multi-entry/day). See neon-migration-013-telemetri-v450-fields.sql; v2.8.0: farm-config-push & farm-latest now also carry kandang_config[] (Arah/Dimensi/Kontroler per kandang + Cell Deck/Cooling Pad & Blower/Fan per lantai — Manager UI "Konfigurasi Farm" v4.4.0) — lihat neon-migration-012-kandang-config.sql. Bukan data pribadi, boleh via cloud+export (beda dgn df/loc); v2.7.0: farm-config-push & farm-latest now also carry chick_in_by_barn[] (per kandang, Manager UI "Periode Farm" v4.3.0 — chick_in kolom lama tetap disinkronkan = chickInByBarn[0] utk backward-compat) — lihat neon-migration-011-chickin-per-barn.sql; v2.6.0: farm-config-push & farm-latest now carry per-barn floors[] (menggantikan floor_count tunggal, floor_count tetap disinkronkan = MAX(floors) utk backward-compat), material (Struktur Kandang), df{managerName,phone,email} & loc{province..postalCode} (Data Farm/Lokasi Farm, Manager UI v4.2.0) — lihat neon-migration-010-farm-profile.sql. df/loc CLOUD-SYNC SAJA per keputusan HEMITA, tidak pernah muncul di endpoint manapun selain farm-config-push/farm-latest (bukan di export/QR, itu murni client-side); v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
+const VERSION = '2.13.0'; // v2.13.0: telemetry/teknis/farm-latest kini membawa field Laporan WA Harian manual yang sebelumnya tak punya kolom — trial_records: temp_min/temp_max (suhu aktual kandang), density (ekor/m2), obat_pagi/obat_sore (dulu hanya lokal); tek_records: heat_offset, min_vent, fan_modes[], fan_on_s, fan_off_s, cool_temp (setelan controller SKOV). Semua opsional/backward-compatible (client lama mengirim null). See neon-migration-016-laporan-lengkap.sql. v2.12.0: farm-config-push — doc_info & pakan_config (data milik SIKLUS) kini ikut dijaga: ditolak bila pengirim tablet basi (cycle_started_at lebih lama/NULL DAN cycle_id berbeda dgn server), sehingga reset siklus (log pakan/DOC dikosongkan Manager) tidak 'hidup lagi' dari tablet lama. Klien lama yg sudah mengadopsi cycle_id baru tetap diterima (cycle_id sama). v2.11.0: (a) trial_records/tek_records now store cycle_id (client v4.13.4 sends cycleId) and farm-latest returns it, so a device can tell which cycle a row belongs to; (b) farm-latest now ALSO returns the fields it silently omitted before — teknis panen_entries/panen_total/history, telemetry thi/thi_zone/history/Pagi-Malam/Jantan-Betina — without them a Manager device never received Panen Bertahap from the Supervisor's device and cloud-merged records had thi=null; (c) farm-config-push guards cycle_id/chick_in/chick_in_by_barn with cycle_started_at (a stale tablet can no longer overwrite a newer Cycle ID); farm-latest returns cycle_started_at; (d) NEW cloud archive of cycle KPI snapshots: POST /dwp99/trial/cycle-archive-push | -list | -delete (dwp99_trial.cycle_archive, soft delete). See neon-migration-015-cycle-archive.sql; v2.10.0: farm-config-push & farm-latest now also carry doc_info[] (Tipe DOC/Nama Hatchery/Lokasi Hatchery per kandang) & pakan_config[] (Manajemen Pakan: Pakan Datang + log Mutasi Masuk/Keluar per kandang) — Supervisor isi/ubah, Manager lihat saja (Panel Supervisor/Teknis v4.9.0). See neon-migration-014-doc-pakan.sql; v2.9.0: /dwp99/trial/telemetry now accepts Mortalitas/Culling/Afkir Pagi+Malam breakdown, Berat Jantan/Betina, Kondisi Ayam (Operator-only, replaces Laporan WA Harian for that role) — client v4.5.0. /dwp99/trial/teknis now accepts panenEntries[]/panenTotal (Panen Bertahap moved here from Telemetri, Supervisor-only, multi-entry/day). See neon-migration-013-telemetri-v450-fields.sql; v2.8.0: farm-config-push & farm-latest now also carry kandang_config[] (Arah/Dimensi/Kontroler per kandang + Cell Deck/Cooling Pad & Blower/Fan per lantai — Manager UI "Konfigurasi Farm" v4.4.0) — lihat neon-migration-012-kandang-config.sql. Bukan data pribadi, boleh via cloud+export (beda dgn df/loc); v2.7.0: farm-config-push & farm-latest now also carry chick_in_by_barn[] (per kandang, Manager UI "Periode Farm" v4.3.0 — chick_in kolom lama tetap disinkronkan = chickInByBarn[0] utk backward-compat) — lihat neon-migration-011-chickin-per-barn.sql; v2.6.0: farm-config-push & farm-latest now carry per-barn floors[] (menggantikan floor_count tunggal, floor_count tetap disinkronkan = MAX(floors) utk backward-compat), material (Struktur Kandang), df{managerName,phone,email} & loc{province..postalCode} (Data Farm/Lokasi Farm, Manager UI v4.2.0) — lihat neon-migration-010-farm-profile.sql. df/loc CLOUD-SYNC SAJA per keputusan HEMITA, tidak pernah muncul di endpoint manapun selain farm-config-push/farm-latest (bukan di export/QR, itu murni client-side); v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
 
 // ----------------------------------------------------------------------------
 // TEMPERATURE-HUMIDITY ZONES (age-dependent)
@@ -260,6 +260,11 @@ function evaluate({ ageDays, population, temperature, humidity, mortality, water
 // ----------------------------------------------------------------------------
 // EXPRESS ROUTER
 // ----------------------------------------------------------------------------
+// v2.13.0: koersi aman utk field numerik opsional dari client — string kosong/NaN -> NULL (bukan 0, supaya
+// 'tidak diisi' tak tampil sbg suhu 0 C / density 0).
+const numOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
+const intOrNull = (v) => { const n = numOrNull(v); return n === null ? null : Math.round(n); };
+
 function createRiskRouter({ pool, auth, requireSuperAdmin }) {
   if (typeof auth !== 'function' || typeof requireSuperAdmin !== 'function') {
     throw new Error(
@@ -369,9 +374,11 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
               mortality_pagi, mortality_malam, culling_pagi, culling_malam, afkir_pagi, afkir_malam,
               body_weight_jantan, body_weight_betina,
               sebaran_ayam, sebaran_ayam_lain, kondisi_ayam, kondisi_ayam_panting, kondisi_ayam_sakit,
-              kondisi_ayam_lain, catatan_operator, cycle_id)
+              kondisi_ayam_lain, catatan_operator, cycle_id,
+              temp_min, temp_max, density, obat_pagi, obat_sore)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21, COALESCE($22, now()),$23,$24,
-                   $25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40)`,
+                   $25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,
+                   $41,$42,$43,$44,$45)`,
           [
             leadId, b.unitLabel || null, b.ageDays || 0, b.population || 0, b.temperature, b.humidity,
             b.mortality || 0, b.windSpeed ?? 2, b.waterLiters || 0, b.feedKg || 0, b.bodyWeight || null,
@@ -385,6 +392,8 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
             b.sebaranAyam || null, b.sebaranAyamLain || null, b.kondisiAyam || null, b.kondisiAyamPanting ?? null,
             b.kondisiAyamSakit || null, b.kondisiAyamLain || null, b.catatanOperator || null,
             b.cycleId || null, // v2.11.0
+            numOrNull(b.tempMin), numOrNull(b.tempMax), numOrNull(b.density), // v2.13.0
+            b.obatPagi || null, b.obatSore || null,
           ]
         );
 
@@ -447,8 +456,10 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
           `INSERT INTO dwp99_trial.tek_records
              (lead_id, unit_label, age_days, fan_active, fan_total, set_temp, wind_target,
               cooling_pad, inlet, heater, water_pump, notes, history, recorded_at, client_record_id, unit_key,
-              panen_entries, panen_total, cycle_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, COALESCE($14, now()),$15,$16,$17,$18,$19)`,
+              panen_entries, panen_total, cycle_id,
+              heat_offset, min_vent, fan_modes, fan_on_s, fan_off_s, cool_temp)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, COALESCE($14, now()),$15,$16,$17,$18,$19,
+                   $20,$21,$22,$23,$24,$25)`,
           [
             leadId, b.unitLabel || null, b.ageDays || 0, b.fanActive ?? null, b.fanTotal ?? null,
             b.setTemp ?? null, b.windTarget ?? null, b.coolingPad || null, b.inlet || null,
@@ -457,6 +468,9 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
             b.clientRecordId || null, b.unitKey || null,
             b.panenEntries ? JSON.stringify(b.panenEntries) : null, b.panenTotal ?? null,
             b.cycleId || null, // v2.11.0
+            numOrNull(b.heatOffset), numOrNull(b.minVent), // v2.13.0
+            Array.isArray(b.fanModes) ? JSON.stringify(b.fanModes) : null,
+            intOrNull(b.fanOnS), intOrNull(b.fanOffS), numOrNull(b.coolTemp),
           ]
         );
 
@@ -784,6 +798,7 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
                 tr.cycle_id, tr.thi, tr.thi_zone, tr.history,
                 tr.mortality_pagi, tr.mortality_malam, tr.culling_pagi, tr.culling_malam, tr.afkir_pagi, tr.afkir_malam,
                 tr.body_weight_jantan, tr.body_weight_betina,
+                tr.temp_min, tr.temp_max, tr.density, tr.obat_pagi, tr.obat_sore,
                 tr.recorded_at, l.device_id, l.display_name
          FROM dwp99_trial.trial_records tr
          JOIN dwp99_trial.leads l ON l.id = tr.lead_id
@@ -797,6 +812,7 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
         `SELECT tk.id, tk.client_record_id, tk.unit_label, tk.unit_key, tk.age_days, tk.fan_active,
                 tk.fan_total, tk.set_temp, tk.wind_target, tk.cooling_pad, tk.inlet, tk.heater,
                 tk.water_pump, tk.notes, tk.cycle_id, tk.panen_entries, tk.panen_total, tk.history,
+                tk.heat_offset, tk.min_vent, tk.fan_modes, tk.fan_on_s, tk.fan_off_s, tk.cool_temp,
                 tk.recorded_at, l.device_id, l.display_name
          FROM dwp99_trial.tek_records tk
          JOIN dwp99_trial.leads l ON l.id = tk.lead_id
