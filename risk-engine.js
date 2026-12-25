@@ -61,7 +61,7 @@
 
 'use strict';
 
-const VERSION = '2.16.0'; // v2.16.0: cursor farm-latest (mode lama & paged) memakai kolom received_at (waktu SERVER saat baris diterima; neon-migration-017) bukan recorded_at (waktu CLIENT). Dulu laporan yg tertahan di antrian offline lalu terkirim belakangan membawa recorded_at lama; bila gadget lain sudah memajukan `since` melewati waktu itu, baris tsb TIDAK PERNAH terambil. serverTime kini dari jam DB (now()) supaya satu jam dgn received_at; overlap 10 dtk menutup race transaksi insert yg mulai sebelum tapi commit sesudah request (client sudah idempoten via client_record_id). Bila migrasi 017 BELUM dijalankan, server otomatis fallback ke recorded_at (perilaku v2.15.0) + warning di log — urutan deploy tidak lagi rapuh. v2.15.0 (P1): (a) limiter per farm+device (dulu per-IP: semua gadget di WiFi farm berbagi 60 req/15 mnt) + plafon IP 600/15 mnt sbg pengaman; (b) farm-latest MODE BERPAGINASI opt-in (body.paged=true): urut ASC + keyset cursor (recorded_at, id) presisi mikrodetik, dedupe versi edit per client_record_id, mode siklus (cycleId / bootstrap=true -> seluruh siklus aktif, bukan jendela 30 hari), field paging{hasMore,next}. Mode lama (tanpa paged) TIDAK berubah perilaku kecuali menambah flag truncated — ia memotong DESC LIMIT 500 dan client lama memajukan `since`, jadi baris lebih lama hilang permanen; client >= v4.17.0 memakai mode paged. v2.14.0 (P0 keamanan, SEMUA default log-only — blokir hanya bila env DWP99_ENFORCE_AUTH=true): (a) telemetry/teknis kini memeriksa Farm Sync Key (keyHash) bila body membawa farmCode — dulu tak ada pemeriksaan sama sekali; (b) farm-register tak lagi bisa menimpa key_hash farm yg sudah terdaftar tanpa oldKeyHash yg cocok (dulu: siapa pun yg tahu farm_code bisa ambil alih); (c) farm-config-push: allowlist field per role (body.role) — field di luar hak role DIABAIKAN atomik di SQL, bukan ditolak; (d) farm-reset-push & cycle-archive-push/delete: Manager saja; (e) gerbang versi: env DWP99_MIN_CLIENT_VERSION diset -> client lebih lama/tanpa versi dapat 426 pada tulis-config (baca farm-latest TIDAK diblok); (f) semua pembandingan key memakai timing-safe compare. Client belum wajib berubah utk deploy ini; utk enforce, client harus kirim keyHash (telemetry/teknis), role, clientVersion. v2.13.0: telemetry/teknis/farm-latest kini membawa field Laporan WA Harian manual yang sebelumnya tak punya kolom — trial_records: temp_min/temp_max (suhu aktual kandang), density (ekor/m2), obat_pagi/obat_sore (dulu hanya lokal); tek_records: heat_offset, min_vent, fan_modes[], fan_on_s, fan_off_s, cool_temp (setelan controller SKOV). Semua opsional/backward-compatible (client lama mengirim null). See neon-migration-016-laporan-lengkap.sql. v2.12.0: farm-config-push — doc_info & pakan_config (data milik SIKLUS) kini ikut dijaga: ditolak bila pengirim tablet basi (cycle_started_at lebih lama/NULL DAN cycle_id berbeda dgn server), sehingga reset siklus (log pakan/DOC dikosongkan Manager) tidak 'hidup lagi' dari tablet lama. Klien lama yg sudah mengadopsi cycle_id baru tetap diterima (cycle_id sama). v2.11.0: (a) trial_records/tek_records now store cycle_id (client v4.13.4 sends cycleId) and farm-latest returns it, so a device can tell which cycle a row belongs to; (b) farm-latest now ALSO returns the fields it silently omitted before — teknis panen_entries/panen_total/history, telemetry thi/thi_zone/history/Pagi-Malam/Jantan-Betina — without them a Manager device never received Panen Bertahap from the Supervisor's device and cloud-merged records had thi=null; (c) farm-config-push guards cycle_id/chick_in/chick_in_by_barn with cycle_started_at (a stale tablet can no longer overwrite a newer Cycle ID); farm-latest returns cycle_started_at; (d) NEW cloud archive of cycle KPI snapshots: POST /dwp99/trial/cycle-archive-push | -list | -delete (dwp99_trial.cycle_archive, soft delete). See neon-migration-015-cycle-archive.sql; v2.10.0: farm-config-push & farm-latest now also carry doc_info[] (Tipe DOC/Nama Hatchery/Lokasi Hatchery per kandang) & pakan_config[] (Manajemen Pakan: Pakan Datang + log Mutasi Masuk/Keluar per kandang) — Supervisor isi/ubah, Manager lihat saja (Panel Supervisor/Teknis v4.9.0). See neon-migration-014-doc-pakan.sql; v2.9.0: /dwp99/trial/telemetry now accepts Mortalitas/Culling/Afkir Pagi+Malam breakdown, Berat Jantan/Betina, Kondisi Ayam (Operator-only, replaces Laporan WA Harian for that role) — client v4.5.0. /dwp99/trial/teknis now accepts panenEntries[]/panenTotal (Panen Bertahap moved here from Telemetri, Supervisor-only, multi-entry/day). See neon-migration-013-telemetri-v450-fields.sql; v2.8.0: farm-config-push & farm-latest now also carry kandang_config[] (Arah/Dimensi/Kontroler per kandang + Cell Deck/Cooling Pad & Blower/Fan per lantai — Manager UI "Konfigurasi Farm" v4.4.0) — lihat neon-migration-012-kandang-config.sql. Bukan data pribadi, boleh via cloud+export (beda dgn df/loc); v2.7.0: farm-config-push & farm-latest now also carry chick_in_by_barn[] (per kandang, Manager UI "Periode Farm" v4.3.0 — chick_in kolom lama tetap disinkronkan = chickInByBarn[0] utk backward-compat) — lihat neon-migration-011-chickin-per-barn.sql; v2.6.0: farm-config-push & farm-latest now carry per-barn floors[] (menggantikan floor_count tunggal, floor_count tetap disinkronkan = MAX(floors) utk backward-compat), material (Struktur Kandang), df{managerName,phone,email} & loc{province..postalCode} (Data Farm/Lokasi Farm, Manager UI v4.2.0) — lihat neon-migration-010-farm-profile.sql. df/loc CLOUD-SYNC SAJA per keputusan HEMITA, tidak pernah muncul di endpoint manapun selain farm-config-push/farm-latest (bukan di export/QR, itu murni client-side); v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
+const VERSION = '2.17.0'; // v2.17.0: signup menyimpan source; POST /dwp99/trial/event (kunjungan/unduhan anonim) + /dwp99/trial/stats (env DWP99_STATS_KEY). See neon-migration-018. v2.16.0: cursor farm-latest (mode lama & paged) memakai kolom received_at (waktu SERVER saat baris diterima; neon-migration-017) bukan recorded_at (waktu CLIENT). Dulu laporan yg tertahan di antrian offline lalu terkirim belakangan membawa recorded_at lama; bila gadget lain sudah memajukan `since` melewati waktu itu, baris tsb TIDAK PERNAH terambil. serverTime kini dari jam DB (now()) supaya satu jam dgn received_at; overlap 10 dtk menutup race transaksi insert yg mulai sebelum tapi commit sesudah request (client sudah idempoten via client_record_id). Bila migrasi 017 BELUM dijalankan, server otomatis fallback ke recorded_at (perilaku v2.15.0) + warning di log — urutan deploy tidak lagi rapuh. v2.15.0 (P1): (a) limiter per farm+device (dulu per-IP: semua gadget di WiFi farm berbagi 60 req/15 mnt) + plafon IP 600/15 mnt sbg pengaman; (b) farm-latest MODE BERPAGINASI opt-in (body.paged=true): urut ASC + keyset cursor (recorded_at, id) presisi mikrodetik, dedupe versi edit per client_record_id, mode siklus (cycleId / bootstrap=true -> seluruh siklus aktif, bukan jendela 30 hari), field paging{hasMore,next}. Mode lama (tanpa paged) TIDAK berubah perilaku kecuali menambah flag truncated — ia memotong DESC LIMIT 500 dan client lama memajukan `since`, jadi baris lebih lama hilang permanen; client >= v4.17.0 memakai mode paged. v2.14.0 (P0 keamanan, SEMUA default log-only — blokir hanya bila env DWP99_ENFORCE_AUTH=true): (a) telemetry/teknis kini memeriksa Farm Sync Key (keyHash) bila body membawa farmCode — dulu tak ada pemeriksaan sama sekali; (b) farm-register tak lagi bisa menimpa key_hash farm yg sudah terdaftar tanpa oldKeyHash yg cocok (dulu: siapa pun yg tahu farm_code bisa ambil alih); (c) farm-config-push: allowlist field per role (body.role) — field di luar hak role DIABAIKAN atomik di SQL, bukan ditolak; (d) farm-reset-push & cycle-archive-push/delete: Manager saja; (e) gerbang versi: env DWP99_MIN_CLIENT_VERSION diset -> client lebih lama/tanpa versi dapat 426 pada tulis-config (baca farm-latest TIDAK diblok); (f) semua pembandingan key memakai timing-safe compare. Client belum wajib berubah utk deploy ini; utk enforce, client harus kirim keyHash (telemetry/teknis), role, clientVersion. v2.13.0: telemetry/teknis/farm-latest kini membawa field Laporan WA Harian manual yang sebelumnya tak punya kolom — trial_records: temp_min/temp_max (suhu aktual kandang), density (ekor/m2), obat_pagi/obat_sore (dulu hanya lokal); tek_records: heat_offset, min_vent, fan_modes[], fan_on_s, fan_off_s, cool_temp (setelan controller SKOV). Semua opsional/backward-compatible (client lama mengirim null). See neon-migration-016-laporan-lengkap.sql. v2.12.0: farm-config-push — doc_info & pakan_config (data milik SIKLUS) kini ikut dijaga: ditolak bila pengirim tablet basi (cycle_started_at lebih lama/NULL DAN cycle_id berbeda dgn server), sehingga reset siklus (log pakan/DOC dikosongkan Manager) tidak 'hidup lagi' dari tablet lama. Klien lama yg sudah mengadopsi cycle_id baru tetap diterima (cycle_id sama). v2.11.0: (a) trial_records/tek_records now store cycle_id (client v4.13.4 sends cycleId) and farm-latest returns it, so a device can tell which cycle a row belongs to; (b) farm-latest now ALSO returns the fields it silently omitted before — teknis panen_entries/panen_total/history, telemetry thi/thi_zone/history/Pagi-Malam/Jantan-Betina — without them a Manager device never received Panen Bertahap from the Supervisor's device and cloud-merged records had thi=null; (c) farm-config-push guards cycle_id/chick_in/chick_in_by_barn with cycle_started_at (a stale tablet can no longer overwrite a newer Cycle ID); farm-latest returns cycle_started_at; (d) NEW cloud archive of cycle KPI snapshots: POST /dwp99/trial/cycle-archive-push | -list | -delete (dwp99_trial.cycle_archive, soft delete). See neon-migration-015-cycle-archive.sql; v2.10.0: farm-config-push & farm-latest now also carry doc_info[] (Tipe DOC/Nama Hatchery/Lokasi Hatchery per kandang) & pakan_config[] (Manajemen Pakan: Pakan Datang + log Mutasi Masuk/Keluar per kandang) — Supervisor isi/ubah, Manager lihat saja (Panel Supervisor/Teknis v4.9.0). See neon-migration-014-doc-pakan.sql; v2.9.0: /dwp99/trial/telemetry now accepts Mortalitas/Culling/Afkir Pagi+Malam breakdown, Berat Jantan/Betina, Kondisi Ayam (Operator-only, replaces Laporan WA Harian for that role) — client v4.5.0. /dwp99/trial/teknis now accepts panenEntries[]/panenTotal (Panen Bertahap moved here from Telemetri, Supervisor-only, multi-entry/day). See neon-migration-013-telemetri-v450-fields.sql; v2.8.0: farm-config-push & farm-latest now also carry kandang_config[] (Arah/Dimensi/Kontroler per kandang + Cell Deck/Cooling Pad & Blower/Fan per lantai — Manager UI "Konfigurasi Farm" v4.4.0) — lihat neon-migration-012-kandang-config.sql. Bukan data pribadi, boleh via cloud+export (beda dgn df/loc); v2.7.0: farm-config-push & farm-latest now also carry chick_in_by_barn[] (per kandang, Manager UI "Periode Farm" v4.3.0 — chick_in kolom lama tetap disinkronkan = chickInByBarn[0] utk backward-compat) — lihat neon-migration-011-chickin-per-barn.sql; v2.6.0: farm-config-push & farm-latest now carry per-barn floors[] (menggantikan floor_count tunggal, floor_count tetap disinkronkan = MAX(floors) utk backward-compat), material (Struktur Kandang), df{managerName,phone,email} & loc{province..postalCode} (Data Farm/Lokasi Farm, Manager UI v4.2.0) — lihat neon-migration-010-farm-profile.sql. df/loc CLOUD-SYNC SAJA per keputusan HEMITA, tidak pernah muncul di endpoint manapun selain farm-config-push/farm-latest (bukan di export/QR, itu murni client-side); v2.5.0: added POST /dwp99/trial/farm-reset-push + resetEvents in farm-latest response — two-tier cycle deletion (single-cycle vs full-wipe-with-PIN-reverify), synced to all gadgets; full_wipe also stamps farm_config.archived_at as a passive marker only (HEMITA's explicit decision — not yet wired to any behavior); v2.4.0: added POST /dwp99/trial/farm-config-push + farmConfig in farm-latest response — chick-in date/barn structure changed by Manager after initial setup now reaches other gadgets automatically (was previously QR/file-export-only, a gap found right after v2.3.0 went live); v2.3.0 (Opsi A): farm-register/farm-latest reworked from Manager-PIN-hash gating (broke with >1 Manager device — see migration-007) to a shared Farm Sync Key hash, open to ALL roles; farm-latest now returns bounded HISTORY per unit (not just latest) with client_record_id+unit_key so client can merge into its own operational record store, not just a read-only summary card; v2.2.0: added POST /dwp99/trial/farm-register + POST /dwp99/trial/farm-latest — cross-device READ sync gated by Manager PIN hash (see neon-migration-006-farm-access.sql); v2.1.0: added POST /dwp99/trial/signup for landing-page pre-install signup (see dwp99_trial.landing_signups); v2.0.0: clinical 5-category model recovered from DWP-99 v3.0 — see below
 
 // ----------------------------------------------------------------------------
 // TEMPERATURE-HUMIDITY ZONES (age-dependent)
@@ -691,22 +691,118 @@ function createRiskRouter({ pool, auth, requireSuperAdmin }) {
    * dikorelasikan manual ke dwp99_trial.leads lewat nomor whatsapp kalau
    * perlu nanti.
    */
+  // v2.17.0: asal pendaftar (?src=tiktok dst) + pencatatan kunjungan/unduhan + rekap. Butuh neon-migration-018.
+  const cleanSrc = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24) || null;
+
   router.post('/dwp99/trial/signup', signupLimiter, async (req, res) => {
     const b = req.body || {};
     if (!b.whatsapp || String(b.whatsapp).replace(/\D/g, '').length < 9) {
       return res.status(400).json({ error: 'invalid_whatsapp' });
     }
+    const base = [b.name || null, b.whatsapp, b.ownershipStatus || null];
     try {
-      await pool.query(
-        `INSERT INTO dwp99_trial.landing_signups (name, whatsapp, ownership_status)
-         VALUES ($1, $2, $3)`,
-        [b.name || null, b.whatsapp, b.ownershipStatus || null]
-      );
+      try {
+        await pool.query(
+          `INSERT INTO dwp99_trial.landing_signups (name, whatsapp, ownership_status, source)
+           VALUES ($1, $2, $3, $4)`,
+          [...base, cleanSrc(b.source)]
+        );
+      } catch (e) {
+        if (e.code !== '42703') throw e; // kolom source belum ada (migrasi 018 belum dijalankan) -> pendaftar tetap tersimpan
+        await pool.query(
+          `INSERT INTO dwp99_trial.landing_signups (name, whatsapp, ownership_status)
+           VALUES ($1, $2, $3)`,
+          base
+        );
+      }
       res.json({ ok: true });
     } catch (e) {
       console.error('[dwp99/trial/signup] gagal:', e.message, e.stack);
       res.status(500).json({ error: 'server_error', message: e.message });
     }
+  });
+
+  /** Event anonim dari landing/halaman unduh. Tidak menyimpan IP maupun user-agent. */
+  const SITE_EVENTS = ['view', 'open_app', 'download'];
+  const SITE_PAGES = ['landing', 'download'];
+  const eventLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 120, keyGenerator: ipKey, message: LIMIT_MSG,
+  });
+  router.post('/dwp99/trial/event', eventLimiter, async (req, res) => {
+    const b = req.body || {};
+    if (!SITE_EVENTS.includes(b.event) || !SITE_PAGES.includes(b.page)) {
+      return res.status(400).json({ error: 'invalid_event' });
+    }
+    const vid = String(b.visitorId || '').replace(/[^a-zA-Z0-9-]/g, '').slice(0, 40) || null;
+    try {
+      await pool.query(
+        `INSERT INTO dwp99_trial.site_events (event, page, source, visitor_id) VALUES ($1, $2, $3, $4)`,
+        [b.event, b.page, cleanSrc(b.source), vid]
+      );
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('[dwp99/trial/event] gagal:', e.message);
+      res.status(500).json({ error: 'server_error' });
+    }
+  });
+
+  /**
+   * Rekap untuk pemilik. Dilindungi env DWP99_STATS_KEY (min. 16 karakter); env kosong = fitur mati.
+   * POST + key di body: key tidak masuk URL/log, dan tidak perlu header CORS tambahan.
+   */
+  const statsLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, max: 30, keyGenerator: ipKey, message: LIMIT_MSG,
+  });
+  router.post('/dwp99/trial/stats', statsLimiter, async (req, res) => {
+    const secret = String(process.env.DWP99_STATS_KEY || '');
+    if (secret.length < 16) return res.status(503).json({ error: 'stats_disabled' });
+    const b = req.body || {};
+    const sha = (v) => require('crypto').createHash('sha256').update(String(v)).digest();
+    if (!require('crypto').timingSafeEqual(sha(b.key || ''), sha(secret))) {
+      return res.status(401).json({ error: 'wrong_key' });
+    }
+    const days = Math.min(365, Math.max(1, parseInt(b.days, 10) || 30));
+    const since = `created_at >= now() - ($1::int * interval '1 day')`;
+    const warnings = [];
+    const q = async (label, sql, params = []) => {
+      try { return (await pool.query(sql, params)).rows; }
+      catch (e) {
+        console.error(`[dwp99/trial/stats] ${label}:`, e.message);
+        warnings.push(label);
+        return [];
+      }
+    };
+    const totals = await q('totals',
+      `SELECT page, event, count(*)::int AS total, count(DISTINCT visitor_id)::int AS uniq
+         FROM dwp99_trial.site_events WHERE ${since} GROUP BY page, event ORDER BY page, event`, [days]);
+    const bySource = await q('bySource',
+      `SELECT COALESCE(source, '(langsung)') AS source,
+              count(DISTINCT visitor_id) FILTER (WHERE event = 'view')::int AS visitors,
+              count(DISTINCT visitor_id) FILTER (WHERE event = 'download')::int AS downloaders,
+              count(DISTINCT visitor_id) FILTER (WHERE event = 'open_app')::int AS openers
+         FROM dwp99_trial.site_events WHERE ${since} GROUP BY 1 ORDER BY 2 DESC, 3 DESC LIMIT 50`, [days]);
+    const daily = await q('daily',
+      `SELECT to_char(created_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD') AS day,
+              count(*) FILTER (WHERE event = 'view')::int AS views,
+              count(*) FILTER (WHERE event = 'download')::int AS downloads,
+              count(*) FILTER (WHERE event = 'open_app')::int AS opens
+         FROM dwp99_trial.site_events WHERE ${since} GROUP BY 1 ORDER BY 1 DESC`, [days]);
+    const signups = await q('signups',
+      `SELECT name, whatsapp, ownership_status, source, created_at
+         FROM dwp99_trial.landing_signups ORDER BY created_at DESC NULLS LAST LIMIT 500`);
+    const signupTotal = await q('signupTotal', `SELECT count(*)::int AS n FROM dwp99_trial.landing_signups`);
+    const devices = await q('devices',
+      `SELECT display_name, phone_number, farm_label, first_seen_at, last_seen_at
+         FROM dwp99_trial.leads ORDER BY last_seen_at DESC NULLS LAST LIMIT 500`);
+    const deviceTotal = await q('deviceTotal', `SELECT count(*)::int AS n FROM dwp99_trial.leads`);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      days, enforceAuth: ENFORCE(), version: VERSION,
+      totals, bySource, daily, signups, devices,
+      signupTotal: signupTotal[0] ? signupTotal[0].n : null,
+      deviceTotal: deviceTotal[0] ? deviceTotal[0].n : null,
+      warnings,
+    });
   });
 
   /**
